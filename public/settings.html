@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · Trophy Duel</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Saira+Condensed:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top narrow">
+    <a class="brand" href="./">Trophy Duel</a>
+    <nav aria-label="Pages">
+      <a href="./">Duel</a>
+      <a href="stats">Stats</a>
+      <a href="settings" aria-current="page">Settings</a>
+    </nav>
+  </header>
+  <main class="narrow">
+    <h1>Connect your PSN accounts</h1>
+    <div class="notice" id="demo">
+      <p>Want a look first? <a href="./?demo=1">Open the site with example data</a>.</p>
+    </div>
+    <div class="notice problem" id="message" role="alert" hidden>
+      <strong>Not saved</strong>
+      <p></p>
+    </div>
+    <form class="form" id="form">
+      <section class="panel" data-player="0">
+        <h2>You</h2>
+      </section>
+      <section class="panel" data-player="1">
+        <h2>Your friend</h2>
+      </section>
+      <p class="muted">Trophies from all of a player's accounts are added together. Only the account you sign in with below needs a code. Every other account's PSN privacy settings must let that account see its trophies.</p>
+      <section class="panel">
+        <h2>Challenge</h2>
+        <div class="field">
+          <label for="start">First month of the challenge</label>
+          <input id="start" name="start" type="month" required pattern="\d{4}-\d{2}" placeholder="2026-01">
+          <p class="muted">Months won are counted from here. Stats always cover your whole trophy history.</p>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>PSN sign-in code</h2>
+        <p>Trophies can only be read by someone signed in to PSN, so the site needs a code from your account.</p>
+        <ol class="steps-list">
+          <li>Sign in at <a href="https://www.playstation.com/" target="_blank" rel="noreferrer">playstation.com</a>.</li>
+          <li>In the same browser, open <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noreferrer">Sony's code page</a>. It shows a line starting with "npsso".</li>
+          <li>Copy the whole line and paste it below.</li>
+        </ol>
+        <div class="field">
+          <label for="npsso">NPSSO code</label>
+          <input id="npsso" name="npsso" type="password" required autocomplete="off">
+          <p class="muted">Treat this code like a password. It is saved only on this computer and sent only to Sony. It expires after about two months, and the site tells you when it needs a new one.</p>
+        </div>
+      </section>
+      <div class="actions"><button class="primary">Save and import trophies</button></div>
+    </form>
+  </main>
+  <script type="module" src="settings.js"></script>
+</body>
+</html>

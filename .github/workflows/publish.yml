@@ -1,0 +1,65 @@
+name: Update and publish
+
+on:
+  schedule:
+    # Twice an hour, away from the busy start of the hour. GitHub may run it late.
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write # saves imported trophies to the "data" branch
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+
+      - name: Load the trophies saved last time
+        run: |
+          mkdir -p data
+          if git fetch --depth 1 origin data; then
+            git show FETCH_HEAD:trophies.json > data/trophies.json
+            git show FETCH_HEAD:players.json > data/players.json
+          fi
+
+      - name: Update from PSN
+        id: update
+        run: node server/publish.js
+        env:
+          NPSSO: ${{ secrets.NPSSO }}
+          PSN_PLAYERS: ${{ vars.PSN_PLAYERS }}
+          CHALLENGE_START: ${{ vars.CHALLENGE_START }}
+          TIMEZONE: ${{ vars.TIMEZONE }}
+
+      # Only these two files are ever saved. The branch keeps just its latest version.
+      - name: Save the trophies for next time
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          trophies=$(git hash-object -w data/trophies.json)
+          players=$(git hash-object -w data/players.json)
+          tree=$(printf '100644 blob %s\tplayers.json\n100644 blob %s\ttrophies.json\n' "$players" "$trophies" | git mktree)
+          commit=$(git -c user.name=trophy-duel -c user.email=trophy-duel@users.noreply.github.com commit-tree "$tree" -m "Update trophies")
+          git push --force origin "$commit:refs/heads/data"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
