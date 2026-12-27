@@ -1,7 +1,8 @@
 // Shared by every page: building elements, formatting, the header, and loading data.
+import { anyPending, stillPending } from './edit.js';
 
 export const TIERS = [['platinum', 300], ['gold', 90], ['silver', 30], ['bronze', 15]];
-export const EMPTY = { bronze: 0, silver: 0, gold: 0, platinum: 0, trophies: 0, points: 0, games: 0 };
+export const EMPTY = { bronze: 0, silver: 0, gold: 0, platinum: 0, trophies: 0, points: 0, changes: 0, games: 0 };
 
 /** h('p', { class: 'x', onclick: fn }, 'text', child) - text is always inserted as text, never as HTML. */
 export function h(tag, props = {}, ...children) {
@@ -41,6 +42,7 @@ const monthShort = dateFormat({ month: 'short' });
 const asDate = (month) => new Date(`${month}-01T00:00:00Z`);
 
 export const number = (value) => value.toLocaleString('en-GB');
+export const signed = (value) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${number(Math.abs(value))}`;
 export const plural = (count, one, many = `${one}s`) => `${number(count)} ${count === 1 ? one : many}`;
 export const monthName = (month) => monthYear.format(asDate(month));
 export const monthWord = (month) => monthOnly.format(asDate(month));
@@ -66,13 +68,13 @@ export function ago(time) {
 
 // ---------- shared pieces ----------
 
-/** rows: [{ label, values: [a, b], notes?: [a, b], text?: fn }]. The higher number gets the player's sign. */
+/** rows: [{ label, values: [a, b], notes?: [a, b], format?: fn }]. The higher number gets the player's sign. */
 export function versus(players, rows) {
   const cell = (row, index) => {
     const value = row.values[index];
     const leads = value > row.values[1 - index];
     return h('td', { class: leads ? 'lead' : null },
-      h('span', { class: 'value' }, number(value), leads && mark(index, 13), leads && h('span', { class: 'sr' }, '(ahead)')),
+      h('span', { class: 'value' }, (row.format ?? number)(value), leads && mark(index, 13), leads && h('span', { class: 'sr' }, '(ahead)')),
       row.notes?.[index] && h('small', {}, row.notes[index]));
   };
   // The visible names sit outside the table so long ones can use half the width each.
@@ -89,6 +91,35 @@ export const tierRows = (buckets, showWorth) => TIERS.map(([tier, worth]) => ({
   label: h('span', {}, h('span', { class: 'tier' }, cup(tier), capital(tier)), showWorth && h('small', {}, `${worth} points`)),
   values: buckets.map((bucket) => bucket[tier]),
 }));
+
+/** How much of the points comes from changes made by hand. No row when there are none. */
+export const changesRow = (buckets) => (buckets.some((b) => b.changes)
+  ? [{ label: 'Points changes', values: buckets.map((b) => b.changes), format: signed }] : []);
+
+export const changeLabel = ({ times, points }) => {
+  if (points !== undefined) return 'Set by hand';
+  return times === 1 ? 'Normal' : `×${times}`;
+};
+
+/** One entry in a list of points changes. */
+export function changeItem(state, change, action, showMonth) {
+  const { kind, note, count, times, points, replaced, effect } = change;
+  let what = effect > 0 ? 'Points added' : 'Points subtracted';
+  if (kind === 'trophies') {
+    const worth = points === undefined ? (times === 1 ? 'Normal points' : `×${times}`) : plural(points, 'point');
+    what = `${worth} for ${count === 1 ? '1 trophy' : `each of ${number(count)} trophies`}`;
+  }
+  const listed = (names) => (names.length > 3 ? plural(names.length, 'trophy', 'trophies') : names.join(', '));
+  const extra = [note && what, showMonth && monthName(change.month)].filter(Boolean);
+  return h('li', {},
+    h('div', { class: 'effect' }, signed(effect)),
+    h('div', {},
+      h('strong', {}, note || what),
+      h('p', {}, nameTag(state.players[change.player], change.player), extra.map((text) => ` · ${text}`)),
+      (change.games ?? []).map(({ game, names }) => h('p', {}, `${game}: ${listed(names)}`)),
+      replaced > 0 && h('p', {}, replaced === count ? 'Replaced by a later change.' : `${number(replaced)} of these replaced by a later change.`)),
+    action);
+}
 
 export function segments(label, options, selected, choose) {
   return h('div', { class: 'segments', role: 'group', 'aria-label': label },
@@ -119,7 +150,7 @@ function header(syncArea) {
   }, label);
   return h('header', { class: 'top' },
     h('a', { class: 'brand', href: link('./') }, 'Trophy Duel'),
-    h('nav', { 'aria-label': 'Pages' }, page('./', 'Duel'), page('stats', 'Stats'), !published && page('settings', 'Settings')),
+    h('nav', { 'aria-label': 'Pages' }, page('./', 'Duel'), page('stats', 'Stats'), page('points', 'Points'), !published && page('settings', 'Settings')),
     syncArea);
 }
 
@@ -147,6 +178,10 @@ function notices(state) {
       h('strong', {}, 'Importing trophy history'),
       h('p', {}, 'The newest games come first, so older months and records fill in last. PSN limits how fast this can go: a big collection can take an hour or more. You can close this page while it runs.')));
   }
+  if (stillPending(state).length) {
+    list.push(h('div', { class: 'notice', role: 'status' },
+      h('strong', {}, 'Points change saved'), h('p', {}, 'The scores update by themselves in a minute or two.')));
+  }
   if (state.sync.left) {
     list.push(h('div', { class: 'notice' },
       h('strong', {}, 'Importing trophy history'),
@@ -155,7 +190,7 @@ function notices(state) {
   return list;
 }
 
-/** Loads the data, draws the page, and redraws whenever the data changes. */
+/** Loads the data, draws the page, and redraws whenever the data changes. draw also gets a function that reloads now. */
 export async function start(draw) {
   const syncArea = h('div', { class: 'sync' });
   const alerts = h('div', { style: 'display:contents' });
@@ -169,7 +204,7 @@ export async function start(draw) {
     clearTimeout(timer);
     let wait = 60_000;
     try {
-      const response = await (published ? fetch('state.json', { cache: 'no-cache' }) : fetch(isDemo ? 'api/state?demo' : 'api/state'));
+      const response = await (published ? fetch(anyPending() ? `state.json?${Date.now()}` : 'state.json', { cache: 'no-cache' }) : fetch(isDemo ? 'api/state?demo' : 'api/state'));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const state = await response.json();
       if (!state.configured) {
@@ -177,13 +212,14 @@ export async function start(draw) {
         return;
       }
       if (state.sync.running) wait = 2500;
+      else if (stillPending(state).length) wait = 5000;
       syncArea.replaceChildren(...syncStatus(state, askForUpdate));
       alerts.replaceChildren(...notices(state));
       const { sync, ...data } = state;
       const fresh = JSON.stringify(data);
       if (fresh !== drawn) {
         drawn = fresh;
-        draw(content, state);
+        draw(content, state, refresh);
       }
     } catch (error) {
       console.error(error);

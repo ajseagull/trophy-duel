@@ -25,6 +25,16 @@ limited to 270 requests per 15 minutes, so large collections take a while. It ca
 - Trophies without a date on PSN count in the all-time totals only.
 - When two months or years tie for a record, the earlier one keeps it.
 
+## Changing points
+
+The Points page adds or subtracts points for a player, and multiplies or replaces what chosen trophies are worth. Every change
+can have a reason, is listed on the Duel page of its month, and can be undone. Changes count in the monthly, yearly and all-time
+points, the records and the months won.
+
+- A multiplier uses the trophy's normal value. Changing a trophy again replaces the earlier change, so ×2 then ×3 is ×3.
+- Trophies left out by the one-version rule stay at nothing, even when multiplied.
+- On your PC, changes are kept in `data/edits.json`. The online site keeps its own, so the two don't share them.
+
 ## Putting it online for free (GitHub Pages)
 
 GitHub fetches new trophies about every half hour and publishes the site at `https://<your GitHub name>.github.io/trophy-duel/`.
@@ -46,6 +56,18 @@ git push -u origin main
 gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow
 ```
 
+To let the online site change points, give it one issue to keep the changes in. Locking it stops strangers from commenting:
+
+```powershell
+gh issue create --title "Points changes" --body "Kept by the Trophy Duel site. Each comment is one change."
+gh issue lock 1                                                  # the number the command above shows
+gh variable set POINTS_ISSUE --body "1"
+gh workflow run publish.yml
+```
+
+Then open the Points page, which explains how to make the edit key. The key can only write issues in this repository. It can't
+change the code or read the sign-in code. Anyone who has it can change points, and deleting it on GitHub turns it off.
+
 `gh run watch` shows the progress. Later on:
 
 - About every two months the sign-in code expires and the site says so. Run `gh secret set NPSSO` again with a new one.
@@ -64,6 +86,7 @@ The `data` folder holds your sign-in code and the imported trophies. Don't share
 - `server/sync.js`, `server/psn.js`: importing from PSN
 - `server/index.js`, `server/config.js`: web server and settings
 - `server/summary.js`: everything the pages show
+- `server/edits.js`, `public/edit.js`: points changes
 - `server/publish.js`, `.github/workflows/publish.yml`: the free online version
 - `public/`: the pages (no build step)
 - `npm test`: checks the scoring, and an import against a pretend PSN

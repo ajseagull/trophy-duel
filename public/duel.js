@@ -1,9 +1,9 @@
 import {
-  EMPTY, TIERS, ago, capital, cup, h, link, mark, monthName, monthWord, nameTag, number, plural,
-  segments, shiftMonth, start, tierRows, versus,
+  EMPTY, ago, capital, changeItem, changeLabel, changesRow, cup, h, link, mark, monthName, monthWord, nameTag, number,
+  plural, segments, shiftMonth, signed, start, tierRows, versus,
 } from './app.js';
+import { canEdit } from './edit.js';
 
-const WORTH = Object.fromEntries(TIERS);
 let recentFilter = 'both';
 
 function chosenMonth(state) {
@@ -57,7 +57,9 @@ function board(state, month, buckets) {
 }
 
 function tug(points) {
-  const [a, b] = points[0] + points[1] ? points : [1, 1];
+  // Subtracting points can take a score below zero, which has no share to draw.
+  const share = points.map((n) => Math.max(n, 0));
+  const [a, b] = share[0] + share[1] ? share : [1, 1];
   return h('div', { class: 'tug', 'aria-hidden': 'true', title: 'Share of this month\'s points' },
     h('i', { style: `flex:${a} 0 0` }), h('i', { style: `flex:${b} 0 0` }));
 }
@@ -67,6 +69,7 @@ function tiers(state, buckets) {
     h('h2', {}, 'This month\'s trophies'),
     versus(state.players, [
       ...tierRows(buckets, true),
+      ...changesRow(buckets),
       { label: 'All trophies', values: buckets.map((b) => b.trophies) },
       { label: 'Games played', values: buckets.map((b) => b.games) },
     ]));
@@ -85,9 +88,13 @@ function recentItem(state, trophy) {
       trophy.detail && h('p', {}, trophy.detail),
       h('p', {}, [trophy.game, trophy.platform.replaceAll(',', ', '), hasSeveral && trophy.account].filter(Boolean).join(' · '))),
     h('div', { class: 'side-info' },
-      h('span', { class: 'worth', title: capital(trophy.type) }, cup(trophy.type, 16), h('span', { class: 'sr' }, `${trophy.type}, `), trophy.counted ? `+${WORTH[trophy.type]}` : 'Not counted'),
+      h('span', { class: 'worth', title: capital(trophy.type) }, 
+        trophy.counted && trophy.change && h('small', {}, changeLabel(trophy.change)),
+        cup(trophy.type, 16), h('span', { class: 'sr' }, `${trophy.type}, `), trophy.counted ? signed(trophy.points) : 'Not counted'),
       nameTag(state.players[trophy.player], trophy.player),
-      h('time', { datetime: trophy.earnedAt, title: new Date(trophy.earnedAt).toLocaleString('en-GB') }, ago(trophy.earnedAt))));
+      h('span', {}, h('time', { datetime: trophy.earnedAt, title: new Date(trophy.earnedAt).toLocaleString('en-GB') }, ago(trophy.earnedAt)),
+        ...(trophy.counted && canEdit(state) && trophy.month >= state.challengeStart
+          ? [' · ', h('a', { href: link('points', { month: trophy.month, trophy: trophy.key }), 'aria-label': `Edit points for ${trophy.name ?? 'this trophy'}` }, 'Edit')] : []))));
 }
 
 function recent(state) {
@@ -108,6 +115,15 @@ function recent(state) {
   };
   draw();
   return section;
+}
+
+function changes(state, month) {
+  const list = state.changes.filter((change) => change.month === month);
+  if (!list.length) return null;
+  return h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Points changes'),
+      canEdit(state) && h('a', { class: 'button', href: link('points', { month }) }, 'Change points')),
+    h('ul', { class: 'changes' }, list.map((change) => changeItem(state, change))));
 }
 
 function notCounted(state, month) {
@@ -160,5 +176,5 @@ start((content, state) => {
     board(state, month, buckets),
     tug(buckets.map((b) => b.points)),
     h('div', { class: 'duel-grid' }, tierPanel, recent(state), yearList(state, month)),
-    ...[notCounted(state, month)].filter(Boolean));
+    ...[changes(state, month), notCounted(state, month)].filter(Boolean));
 });

@@ -52,25 +52,34 @@ function commit() {
 
 const stopsEverything = (error) => !(error instanceof psn.PsnError) || ['auth', 'network'].includes(error.code);
 
-/** Names cost an extra request per game, so only fetch them for trophies on show. */
-async function fetchNames(config) {
-  for (const player of config.players) {
-    for (const trophy of mostRecent(trophiesOf(player), 10)) {
-      if (library.names[trophy.gameId]?.[trophy.id]) continue;
-      const { service, name } = library.accounts[trophy.accountId].games[trophy.gameId];
-      try {
-        const list = await psn.getTrophyNames(config.npsso, trophy.gameId, service);
-        library.names[trophy.gameId] = Object.fromEntries(list.map((t) => [t.trophyId, {
-          name: t.trophyName, detail: t.trophyDetail, icon: t.trophyIconUrl,
-        }]));
-        commit();
-      } catch (error) {
-        if (stopsEverything(error)) throw error;
-        console.error(`No trophy names for ${name}: ${error.message}`);
-      }
+/** Names cost an extra request per game, so they are only fetched for trophies someone can see. */
+async function fetchNames(config, trophies, spareOnly = false) {
+  const failed = new Set();
+  for (const trophy of trophies) {
+    if (library.names[trophy.gameId]?.[trophy.id] || failed.has(trophy.gameId)) continue;
+    if (spareOnly && psn.requestsLeft() <= RESERVE) return;
+    const { service, name } = library.accounts[trophy.accountId].games[trophy.gameId];
+    try {
+      const list = await psn.getTrophyNames(config.npsso, trophy.gameId, service);
+      library.names[trophy.gameId] = Object.fromEntries(list.map((t) => [t.trophyId, {
+        name: t.trophyName, detail: t.trophyDetail, icon: t.trophyIconUrl,
+      }]));
+      // Remember a missing name as missing, so it is not asked for again every time.
+      library.names[trophy.gameId][trophy.id] ??= { name: null, detail: null, icon: null };
+      commit();
+    } catch (error) {
+      if (stopsEverything(error)) throw error;
+      failed.add(trophy.gameId);
+      console.error(`No trophy names for ${name}: ${error.message}`);
     }
   }
 }
+
+const latestTen = (config) => config.players.flatMap((player) => mostRecent(trophiesOf(player), 10));
+
+/** The Points page lists every trophy since the challenge started. */
+const sinceStart = (config) => mostRecent(config.players.flatMap(trophiesOf), Infinity)
+  .filter((t) => t.earnedAt.slice(0, 7) >= config.challengeStart);
 
 function explain(error, account) {
   if (error.code === 'private' && account) {
@@ -131,12 +140,13 @@ async function run(config, stopAtLimit) {
       console.error(`Skipped ${game.trophyTitleName} (${account.onlineId}): ${error.message}`);
     }
     status.done += 1;
-    if (status.done === 20) await fetchNames(config);
+    if (status.done === 20) await fetchNames(config, latestTen(config));
   }
   status.left = status.total - status.done;
   if (failed) status.errors.push(`${failed} ${failed === 1 ? 'game' : 'games'} could not be read. The next update tries again.`);
 
-  await fetchNames(config);
+  await fetchNames(config, latestTen(config));
+  if (!status.left) await fetchNames(config, sinceStart(config), true);
   library.lastSync = new Date().toISOString();
   status.lastSync = library.lastSync;
   commit();

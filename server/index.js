@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -13,9 +14,10 @@ try {
 
 const { load, save } = await import('./store.js');
 const { BadInput, checkSettings, findPlayers, settingsFromEnv } = await import('./config.js');
-const { defaultStart, summarise, today } = await import('./summary.js');
+const { defaultStart, summarise, today, trophiesByMonth } = await import('./summary.js');
 const { demoPlayers } = await import('./demo.js');
 const psn = await import('./psn.js');
+const { checkEdit } = await import('./edits.js');
 const sync = await import('./sync.js');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -24,16 +26,20 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const envSettings = settingsFromEnv(defaultStart());
 
 let config = load('config', null);
+let edits = load('edits', []);
 
 // ---------- what the pages see ----------
 
 let cache = { key: null, summary: null };
 
-function state(demo) {
+const playersNow = () => config.players.map((p) => ({ ...p, trophies: sync.trophiesOf(p) }));
+
+function state(demo, canEdit) {
   if (demo) {
     return {
       configured: true,
       demo: true,
+      editing: null,
       sync: { running: false, errors: [], lastSync: null },
       ...summarise(demoPlayers(Date.now()), defaultStart(), (p, { type, earnedAt, name, title, platform }) => ({
         type, earnedAt, name, detail: null, icon: null, game: title, platform, account: p.name,
@@ -43,12 +49,16 @@ function state(demo) {
   if (!config) return { configured: false, demo: false, sync: sync.status };
 
   const { npsso, ...visible } = config;
-  const key = JSON.stringify([sync.revision, today(), visible]);
+  const key = JSON.stringify([sync.revision, today(), visible, edits]);
   if (cache.key !== key) {
-    const players = config.players.map((p) => ({ ...p, trophies: sync.trophiesOf(p) }));
-    cache = { key, summary: summarise(players, config.challengeStart, sync.describe) };
+    cache = { key, summary: summarise(playersNow(), config.challengeStart, sync.describe, edits) };
   }
-  return { configured: true, demo: false, sync: sync.status, ...cache.summary };
+  return { configured: true, demo: false, sync: sync.status, editing: canEdit ? { local: true } : null, ...cache.summary };
+}
+
+function setEdits(list) {
+  edits = list;
+  save('edits', edits);
 }
 
 // ---------- settings ----------
@@ -74,7 +84,7 @@ async function readJson(request) {
   let body = '';
   for await (const chunk of request) {
     body += chunk;
-    if (body.length > 10_000) throw new BadInput('That is too much text.');
+    if (body.length > 60_000) throw new BadInput('That is too much text.');
   }
   try {
     return JSON.parse(body) ?? {};
@@ -85,7 +95,7 @@ async function readJson(request) {
 
 // ---------- web server ----------
 
-const PAGES = { '/': 'index.html', '/stats': 'stats.html', '/settings': 'settings.html' };
+const PAGES = { '/': 'index.html', '/stats': 'stats.html', '/points': 'points.html', '/settings': 'settings.html' };
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -114,7 +124,25 @@ async function handle(request, response) {
   const url = new URL(request.url, 'http://localhost');
 
   if (url.pathname === '/api/state' && request.method === 'GET') {
-    return json(response, 200, state(url.searchParams.has('demo')));
+    return json(response, 200, state(url.searchParams.has('demo'), isLocal(request)));
+  }
+
+  const month = url.pathname.match(/^\/months\/(\d{4}-\d{2})\.json$/)?.[1];
+  if (month && config && request.method === 'GET') {
+    return json(response, 200, trophiesByMonth(playersNow(), config.challengeStart, sync.describe, edits)[month] ?? [[], []]);
+  }
+
+  if (url.pathname === '/api/edits') {
+    if (!isLocal(request)) return json(response, 403, { error: 'Points can only be changed on the computer running the site, at localhost.' });
+    if (request.method === 'POST') {
+      const edit = { id: randomUUID(), at: new Date().toISOString(), ...checkEdit(await readJson(request)) };
+      setEdits([...edits, edit]);
+      return json(response, 200, { id: edit.id });
+    }
+    if (request.method === 'DELETE') {
+      setEdits(edits.filter((edit) => edit.id !== url.searchParams.get('id')));
+      return json(response, 200, { ok: true });
+    }
   }
 
   if (url.pathname === '/api/sync' && request.method === 'POST') {

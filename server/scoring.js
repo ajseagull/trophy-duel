@@ -3,7 +3,7 @@
 export const POINTS = { bronze: 15, silver: 30, gold: 90, platinum: 300 };
 
 const emptyBucket = () => ({
-  bronze: 0, silver: 0, gold: 0, platinum: 0, trophies: 0, points: 0, games: 0,
+  bronze: 0, silver: 0, gold: 0, platinum: 0, trophies: 0, points: 0, changes: 0, games: 0,
 });
 
 export function dayFormatter(timeZone) {
@@ -66,12 +66,34 @@ export function setAside(marked, toDay) {
   return months;
 }
 
+export const trophyKey = (accountId, gameId, id) => `${accountId}/${gameId}/${id}`;
+
 /**
- * Totals for one player, from trophies marked by applyVersionRule: all time, per year ("2026") and per month ("2026-12").
+ * Gives every trophy its points, and edit: the points change behind them, if any.
+ * When a trophy was changed more than once, only the latest change counts. They don't stack.
+ */
+export function applyEdits(trophies, edits) {
+  const latest = new Map();
+  for (const edit of edits) {
+    if (edit.kind !== 'trophies') continue;
+    for (const [accountId, gameId, ids] of edit.trophies) {
+      for (const id of ids) latest.set(trophyKey(accountId, gameId, id), edit);
+    }
+  }
+  return trophies.map((t) => {
+    const edit = latest.get(trophyKey(t.accountId, t.gameId, t.id)) ?? null;
+    const normal = POINTS[t.type];
+    return { ...t, edit, points: edit ? edit.points ?? Math.round(normal * edit.times) : normal };
+  });
+}
+
+/**
+ * Totals for one player, from trophies marked by applyVersionRule and applyEdits: all time, per year ("2026") and per month ("2026-12").
  * "games" is the number of different games that gave at least one trophy in the period.
+ * "changes" is how much of the points comes from edits. bonuses are the points added or subtracted: [{ month, points }].
  * Trophies PSN has no date for (some old PS3 ones) count towards the all-time total only.
  */
-export function tally(trophies, toDay) {
+export function tally(trophies, toDay, bonuses = []) {
   const all = emptyBucket();
   const years = {};
   const months = {};
@@ -80,7 +102,9 @@ export function tally(trophies, toDay) {
   const add = (bucket, trophy) => {
     bucket[trophy.type] += 1;
     bucket.trophies += 1;
-    bucket.points += POINTS[trophy.type];
+    const points = trophy.points ?? POINTS[trophy.type];
+    bucket.points += points;
+    bucket.changes += points - POINTS[trophy.type];
     if (!gamesIn.has(bucket)) gamesIn.set(bucket, new Set());
     gamesIn.get(bucket).add(trophy.game);
   };
@@ -92,6 +116,13 @@ export function tally(trophies, toDay) {
     const month = toDay(trophy.earnedAt).slice(0, 7);
     add((years[month.slice(0, 4)] ??= emptyBucket()), trophy);
     add((months[month] ??= emptyBucket()), trophy);
+  }
+
+  for (const { month, points } of bonuses) {
+    for (const bucket of [all, (years[month.slice(0, 4)] ??= emptyBucket()), (months[month] ??= emptyBucket())]) {
+      bucket.points += points;
+      bucket.changes += points;
+    }
   }
 
   for (const [bucket, ids] of gamesIn) bucket.games = ids.size;

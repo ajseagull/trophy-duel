@@ -7,18 +7,26 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  issue_comment: # points changes made on the site are saved as comments
+    types: [created, edited, deleted]
 
 permissions:
   contents: write # saves imported trophies to the "data" branch
+  issues: read # reads the points changes
   pages: write
   id-token: write
 
-concurrency:
-  group: publish
-  cancel-in-progress: false
-
 jobs:
   publish:
+    # Comments from strangers, or on other issues, don't start an update.
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (format('{0}', github.event.issue.number) == vars.POINTS_ISSUE &&
+      contains(fromJSON('["OWNER", "COLLABORATOR", "MEMBER"]'), github.event.comment.author_association))
+    # A waiting run may be replaced by a newer one. That loses nothing, because every run reads all points changes.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -47,6 +55,9 @@ jobs:
           PSN_PLAYERS: ${{ vars.PSN_PLAYERS }}
           CHALLENGE_START: ${{ vars.CHALLENGE_START }}
           TIMEZONE: ${{ vars.TIMEZONE }}
+          POINTS_ISSUE: ${{ vars.POINTS_ISSUE }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EDITS_ONLY: ${{ github.event_name == 'issue_comment' }}
 
       # Only these two files are ever saved. The branch keeps just its latest version.
       - name: Save the trophies for next time

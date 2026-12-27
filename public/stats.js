@@ -1,5 +1,5 @@
 import {
-  EMPTY, TIERS, capital, h, monthAbbr, monthName, nameTag, number, periodName, segments, start, tierRows, versus,
+  EMPTY, TIERS, capital, changesRow, h, monthAbbr, monthName, nameTag, number, periodName, segments, start, tierRows, versus,
 } from './app.js';
 
 const METRICS = [['trophies', 'Trophies'], ['points', 'Points'], ['platinum', 'Platinums'], ['games', 'Games']];
@@ -35,7 +35,7 @@ function showTip(target, title, players, values) {
 function chart(players, groups) {
   const ticks = niceTicks(Math.max(...groups.flatMap((g) => g.values)));
   const top = ticks.at(-1);
-  const at = (value) => `${(value / top) * 100}%`;
+  const at = (value) => `${(Math.max(value, 0) / top) * 100}%`;
   return h('div', { class: 'scroll' }, h('div', { class: 'chart', style: `--chart-min:${groups.length * 26 + 60}px` },
     h('div', { class: 'ticks', 'aria-hidden': 'true' }, ticks.map((t) => h('span', { style: `bottom:${at(t)}` }, number(t)))),
     h('div', { class: 'plot' },
@@ -78,6 +78,7 @@ function allTime(players) {
   return h('section', { class: 'panel' }, h('h2', {}, 'All time'), versus(players, [
     { label: 'Trophies', values: buckets.map((b) => b.trophies) },
     { label: 'Points', values: buckets.map((b) => b.points) },
+    ...changesRow(buckets),
     ...tierRows(buckets, false),
     { label: 'Games played', values: buckets.map((b) => b.games) },
   ]));
